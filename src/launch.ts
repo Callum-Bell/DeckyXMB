@@ -3,7 +3,7 @@
 // kept off the screen meanwhile: its game page isn't gone to, and (in Game Mode) its app running page, where it shows
 // the game, waits. Once the game is ready to be seen, the background goes black but for the wave's sparkles, which
 // drift on, spread towards you and fade, the music fading with them; then the game is shown.
-import { appRunning, closeInGame } from "./ingame";
+import { appRunning, closeInGame, otherGames } from "./ingame";
 import { Game, launchGame } from "./library";
 import { musicHold, musicRelease } from "./music";
 import { closeSteamNotices, dropSteamNotices, Notice, noticesFor, noticesRead, noticeWaiting } from "./notices";
@@ -23,6 +23,7 @@ const RESET_MS = 400; // the XMB put back as it was, once the game's on show
 const RUNNING_HOLD_MS = 25000; // the game shown this long after it's running, if it's never seen to be ready
 const GIVE_UP_MS = 60000; // (and the XMB back, if it's never running, this long after Steam's done with starting it)
 const STEAM_APPID = 769; // what has the focus while Big Picture is in front
+const RUNNING = 4; // (Steam's display status)
 const SILENT_MS = 10 * 60000; // (or if Steam, part way through starting it, says nothing for this long)
 const WATCH_MS = 250;
 const APP_RUNNING = "/apprunning"; // (in Game Mode, where Steam shows the game: Big Picture goes clear over it)
@@ -149,7 +150,10 @@ function followSteps(screen: LaunchScreen) {
 // (one for each XMB there is, the last the one in front: over a game, its own)
 const animators: ((g: Game) => void)[] = [];
 
-/** Starts a game (or, already running, goes back to it): with the XMB's animation if it's on screen, or else straight away. */
+/**
+ * Starts a game (or, already running, goes back to it): with the XMB's animation if it's on screen, or else straight away.
+ * Any other that's running is left running, as Steam does.
+ */
 export function startGame(g: Game) {
   aborts.get(g.appid)?.(); // (wanted after all)
   const animate = animators[animators.length - 1];
@@ -214,6 +218,9 @@ export function launchBehindXMB(g: Game, screen: LaunchScreen): () => void {
   let noticeDue = false; // Steam's been asked for its notices: one in its queue, or its going to the game's page, is it showing one
   let giveUp: ReturnType<typeof setTimeout>;
   let starting = false; // Steam's at its steps before the game
+  // Games left running beside it: theirs aren't its window, and with one Steam doesn't go to the new one by itself.
+  const others = otherGames(g.appid).map((o) => o.appid);
+  const up = () => others.length > 0 && isRunning(g) && Number(g.overview?.local_per_client_data?.display_status) === RUNNING;
   const waitForGame = (ms = GIVE_UP_MS) => {
     clearTimeout(giveUp);
     giveUp = setTimeout(() => finish(showing), ms);
@@ -291,6 +298,7 @@ export function launchBehindXMB(g: Game, screen: LaunchScreen): () => void {
     const go = held;
     held = null;
     go?.();
+    if (shown && others.length && isRunning(g)) resumeGame(g);
     if (shown) setTimeout(() => screen.done(), RESET_MS);
     else screen.done();
   };
@@ -301,7 +309,7 @@ export function launchBehindXMB(g: Game, screen: LaunchScreen): () => void {
   const watch = setInterval(() => {
     if (noticeDue && noticeWaiting()) void showNotices();
     const app = focusedApp();
-    if (app && app !== STEAM_APPID) show();
+    if ((app && app !== STEAM_APPID && !others.includes(app)) || up()) show();
     const path: string | undefined = history.location?.pathname;
     if (path?.startsWith(APP_PAGE) && Date.now() - back > 3 * WATCH_MS) {
       back = Date.now();

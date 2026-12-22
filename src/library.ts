@@ -5,6 +5,7 @@ import { call } from "@decky/api";
 import { Navigation } from "@decky/ui";
 import { progressOf } from "./downloads";
 import { formatDate } from "./datetime";
+import { appRunning } from "./ingame";
 import { musicStop } from "./music";
 import { stopSoundtrack } from "./soundtracks";
 import { getSettings, Settings, updateSettings } from "./settings";
@@ -410,11 +411,20 @@ export interface TrophySection {
 const groupsAsked = new Map<number, Promise<TrophyGroup[]>>();
 const groupsRead = new Map<number, TrophyGroup[]>();
 
+/** Whether a game could have groups (Steam's own games only). */
+export const canGroup = (appid: number) => appid < SHORTCUTS;
+
+/** Group Content turned on or off, over a game's trophies: turned on, its groups are read and its list made again with them. */
+export function setTrophyGroups(on: boolean, appid: number) {
+  updateSettings({ trophyGroups: on });
+  if (on) void loadTrophyGroups(appid).then(() => listsChanged.notify());
+}
+
 const GROUPS_KEEP_MS = 7 * 24 * 3600 * 1000; // (kept across restarts this long: a game's DLC rarely changes)
 
-/** A game's groups ([] if it has none, or they couldn't be read: asked again next session). */
+/** A game's groups ([] if it has none, or they couldn't be read: asked again next session). With Group Content off, nothing's asked. */
 export function loadTrophyGroups(appid: number): Promise<TrophyGroup[]> {
-  if (appid >= SHORTCUTS) return Promise.resolve([]);
+  if (!canGroup(appid) || !getSettings().trophyGroups) return Promise.resolve([]);
   let p = groupsAsked.get(appid);
   if (!p) {
     p = saved<{ at: number; groups: TrophyGroup[] }>("groups", appid)
@@ -439,11 +449,10 @@ export function loadTrophyGroups(appid: number): Promise<TrophyGroup[]> {
 
 /**
  * A game's trophies in its groups, when Group Content is on and it has any: its base game's (named as the game) and then
- * each group's, in Steam Hunters' order, none of them empty. null: listed all together. (`always`: whether it has
- * groups, Group Content on or off.)
+ * each group's, in Steam Hunters' order, none of them empty. null: listed all together.
  */
-export function trophySections(g: Game, list: Trophy[], groups = groupsRead.get(g.appid), always = false): TrophySection[] | null {
-  if ((!always && !getSettings().trophyGroups) || !groups?.length || !list.length) return null;
+export function trophySections(g: Game, list: Trophy[], groups = groupsRead.get(g.appid)): TrophySection[] | null {
+  if (!getSettings().trophyGroups || !groups?.length || !list.length) return null;
   // Each trophy in the first group that has it, else the base game's; each group in the game's order (Sort By sorts them).
   const groupOf = new Map<string, number>();
   groups.forEach((grp, i) => grp.ids.forEach((id) => groupOf.has(id) || groupOf.set(id, i)));
@@ -783,6 +792,7 @@ export function gameNeeds(g: Game): "update" | "resume" | "downloading" | null {
 }
 
 export function describeGame(g: Game): string {
+  if (appRunning(g.appid)) return "Running";
   const d = progressOf(g.appid);
   if (d?.state === "failed") return d.status;
   const needs = gameNeeds(g);

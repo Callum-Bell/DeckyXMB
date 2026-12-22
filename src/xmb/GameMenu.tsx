@@ -2,7 +2,8 @@
 // done about the game (if there's one), the system and the controller, with the controller it was held on at the bottom left.
 import { Focusable, GamepadButton } from "@decky/ui";
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { closeHomeMenu, closeInGame, focusInGame, openControllerSettings, quitGame } from "../ingame";
+import { closeHomeMenu, closeInGame, focusInGame, openControllerSettings, otherGames, quitGame } from "../ingame";
+import { gameByAppid } from "../library";
 import { playSound } from "../sound";
 import { controller, turnOffController } from "../steamButton";
 import { shutdown } from "../system";
@@ -63,7 +64,8 @@ export function GameMenu({ appid, pad: held, resumed = false, input }: { appid?:
           {
             id: "quit",
             label: "Quit Game",
-            confirm: "Do you want to quit the game? Any progress you haven't saved will be lost.",
+            // (which, if there's another)
+            confirm: `Do you want to quit ${(otherGames(appid).length && gameByAppid(appid)?.name) || "the game"}? Any progress you haven't saved will be lost.`,
             run: () => {
               close();
               quitGame(appid);

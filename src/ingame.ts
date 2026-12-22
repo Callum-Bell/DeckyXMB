@@ -4,11 +4,11 @@
 // to show that page over the game and give it the controller, as it does for its own pages over one (its composition state).
 // Steam's button is taken only then, on that page: anywhere else, or with a menu of Steam's open, it does what it always did.
 // (Names confirmed on device 2026-12.)
-import { toaster } from "@decky/api";
 import { getSettings } from "./settings";
 import { signal } from "./signal";
 import { playSound } from "./sound";
 import { watchHold } from "./steamButton";
+import { mainHistory } from "./system";
 
 declare const SteamClient: any;
 
@@ -24,8 +24,7 @@ const STEAM_APPID = 769; // (what's focused while Big Picture's in front)
 const MAIN_MENU = 1; // Steam's side menus: its main menu, and Quick Access (2)
 const WATCH_MS = 1000;
 const JUST_OPENED_MS = 700; // (Steam opening its menu as its overlay comes up, for the same press: not over the XMB)
-const HOME_MS = 1500; // (then this long for Steam to be back on the home screen, where the next one's started from)
-const QUIT_WAIT_MS = 30000; // a game quit to start another: waited for this long at most
+const HOME_IN_MS = 700; // (gone there with the game still running: the XMB to have come up)
 
 const steamUI = (): any => (globalThis as any).SteamUIStore;
 
@@ -336,7 +335,6 @@ export function watchSteamButton(): () => void {
     hold.stop();
     hooked.forEach((unhook) => unhook());
     stopReturn?.();
-    cancelWaitingGame();
     closeHomeMenu();
     closeInGame();
   };
@@ -400,6 +398,17 @@ export function openControllerSettings(appid: number) {
   }
 }
 
+/** From over a game (Game Mode) to the home screen's XMB, the game left running behind it; then does `then`, from there. */
+export function goHomeThen(then: () => void) {
+  try {
+    mainHistory()?.push(HOME_ROUTE);
+  } catch (e) {
+    console.warn("[DeckyXMB] not gone home", e);
+  }
+  closeInGame(); // (after: the game isn't seen between the two)
+  setTimeout(then, HOME_IN_MS);
+}
+
 /** Quits a game, as Steam's Exit Game does. */
 export function quitGame(appid: number) {
   try {
@@ -408,49 +417,4 @@ export function quitGame(appid: number) {
   } catch (e) {
     console.warn("[DeckyXMB] game not quit", e);
   }
-}
-
-let quitting: { name: string; stop: () => void } | null = null; // the game waiting for others to quit
-const quitChanged = signal();
-
-/** The game waiting for others to quit before it starts (its name), if there's one; re-renders as that changes. */
-export function useWaitingGame(): string | null {
-  quitChanged.use();
-  return quitting?.name ?? null;
-}
-
-/** It isn't started after all (what's quitting still quits). */
-export function cancelWaitingGame() {
-  quitting?.stop();
-  quitting = null;
-  quitChanged.notify();
-}
-
-/** Quits games, then does `then`, to start `name`, once they're gone; not at all if one doesn't go. One at a time: the last asked for. */
-export function quitGamesThen(appids: number[], name: string, then: () => void) {
-  cancelWaitingGame();
-  const until = Date.now() + QUIT_WAIT_MS;
-  appids.forEach(quitGame);
-  let home: ReturnType<typeof setTimeout> | undefined;
-  const id = setInterval(() => {
-    if (appids.some(appRunning)) {
-      if (Date.now() < until) return;
-      cancelWaitingGame();
-      toaster.toast({ title: `${name} wasn't started`, body: "The game that's running didn't quit." });
-      return;
-    }
-    clearInterval(id);
-    home = setTimeout(() => {
-      cancelWaitingGame();
-      then();
-    }, HOME_MS);
-  }, 500);
-  quitting = {
-    name,
-    stop: () => {
-      clearInterval(id);
-      clearTimeout(home);
-    },
-  };
-  quitChanged.notify();
 }

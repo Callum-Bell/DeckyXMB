@@ -16,7 +16,7 @@ Turning off "Use XMB as Home" or uninstalling the plugin brings Steam's normal h
 PS3 themes, packages and `.rap` files are not included. Use your own.
 
 <p align="center">
-    <a href="https://dl.insanux.com/?mod=bP24m39wL8gD4B9">
+    <a href="https://dl.insanux.com/?mod=D1sBgsx6k1pGimd">
         <img alt="Download" src="https://img.shields.io/badge/Download-Here-blue?style=for-the-badge">
     </a>
     <a href="https://www.patreon.com/c/InsaneCallum">
@@ -36,6 +36,8 @@ Recorded on a Steam Machine.
 | [![Installing and applying a PS3 theme](docs/theme_preview.webp)](docs/theme_preview.mp4) | [![Changing the wave colour](docs/colour_preview.webp)](docs/colour_preview.mp4) |
 | **Trophies**<br>A game's trophies, PS3-style | **Screenshots**<br>Screenshots by game, in a picture grid |
 | [![A game's trophy list](docs/trophy_preview.webp)](docs/trophy_preview.mp4) | [![Browsing screenshots](docs/screenshots_preview.webp)](docs/screenshots_preview.mp4) |
+| **Category**<br>Move an app between categories | **Custom Steam Store**<br>Steam Store, in classic PSN Store style |
+| [![Moving a game to another category](docs/movecat_preview.webp)](docs/movecat_preview.mp4) | [![Custom Steam Store](docs/store_preview.webp)](docs/store_preview.mp4) |
 
 ## Features
 
@@ -51,6 +53,11 @@ Recorded on a Steam Machine.
   - The selected game's art fades in behind the menu, like PS3 game backgrounds.
   - Starting a game plays the PS3's start-up: the menu zooms away and the game starts behind the XMB's background; once it's ready, the screen goes black but for the wave's sparkles, which spread towards you and fade, and the game is shown. Steam's launching page is never seen.
   - ✕ on a game starts it; △ opens its options: Play, Trophies, Game Details, Move Category and More Options (Steam's own menu). What ✕ does can be changed in the Quick Access panel.
+- **Steam Store**, in the style of the PS3's PlayStation Store
+  - New Releases, Top Sellers, Special Offers, your Wishlist, Coming Soon, Free to Play, 28 genres and more, with search and sorting.
+  - Each game has its own page, with its price, age rating, reviews, Steam Deck compatibility, trailers and screenshots, editions and add-ons.
+  - Shopping Cart, Purchase Confirmation and Download List, as the PS3 had them. Buy with your Steam Wallet or a payment method already saved to your Steam account; anything else opens Steam's own checkout.
+  - Prices, purchases and your library all come from Steam. It's a new look for Steam's store, not a separate shop.
 - **Move Category** (△ on a game) picks it up: ◀ ▶ carry it to Soundtracks, Video, Game or Network, ✕ puts it down and ○ puts it back. For the "games" that aren't, such as Spotify, YouTube or Plex.
 - **Video:** an empty column, for those you move there.
 - **Trophies**
@@ -69,13 +76,26 @@ Recorded on a Steam Machine.
 - **Game music on hover:** with [ThemeDeck](https://github.com/BrenticusMaximus/ThemeDeck), resting on a game plays its ThemeDeck track. It plays on while a game starts, fading out as the game comes on.
 - **Power items** (Suspend, Restart, Switch to Desktop, Turn Off) ask first, as the PS3 does.
 
+## Your privacy
+
+**DeckyXMB doesn't collect, track or upload your data.** It has no analytics, no ads, no account to make and no server of its own.
+
+- **On your device:** your settings, themes and everything else DeckyXMB saves are stored locally.
+- **With Steam:** your library, friends, achievements, wishlist, cart and purchases are read and changed through the Steam client you're already signed in to.
+- **Payments:** these are handled by Steam's own checkout. DeckyXMB never asks for, sees or stores your card details.
+
+Two optional trophy features look things up elsewhere:
+
+- **DLC trophy groups** come from [Steam Hunters](https://steamhunters.com). When you open a game's trophies, it's sent that game's Steam app ID, and nothing about you or your account. Turn off Group Content (△ on a game's trophies) and it isn't contacted at all.
+- **RetroAchievements** trophies come from [RetroAchievements](https://retroachievements.org), using your own account there, and only if you've signed in through Emuchievements.
+
 ## Controls
 
 | Steam Deck | PS3 | Action |
 | --- | --- | --- |
 | D-pad ◀ ▶ | | Switch category (in a folder, ◀ goes back) |
 | D-pad ▲ ▼ | | Move through items |
-| L1 / R1 | | Jump 6 items up / down |
+| L1 / R1 | | In All Games and other game folders, jump to the previous / next letter; elsewhere, 6 items up / down |
 | A | ✕ | Open the item. On a game: its options (or Play, or its page: set in Quick Access) |
 | B | ○ | Back |
 | Y or ≡ | △ | Options for the selected item |

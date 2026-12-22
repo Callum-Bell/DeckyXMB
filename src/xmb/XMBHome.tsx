@@ -26,7 +26,8 @@ import { dontShowAgain, NoticeKey } from "../notices";
 import { refreshCart, useCart } from "../cart";
 import { isBuying } from "../checkout";
 import { backToStore, closedStore, keepStorePlace, storeAway, storePlace } from "../store";
-import { cancelWaitingGame, closeInGame, otherGames, quitGamesThen, setHomeReady, takeHomePress, useHomeMenu, useWaitingGame } from "../ingame";
+import { inGamescope } from "../system";
+import { closeInGame, goHomeThen, quitGame, setHomeReady, takeHomePress, useHomeMenu } from "../ingame";
 import { downloadingApps, followProgress, installGame, progressNote, progressOf, resumeDownload, useDownloads, useProgress, watchDownloads } from "../downloads";
 import { openNativeGameMenu } from "../nativeMenu";
 import { getSettings, Settings, ThemeKey, updateSettings, useSettings } from "../settings";
@@ -572,7 +573,7 @@ export function XMBHome({ inGame, resumed }: { inGame?: number; resumed?: boolea
         playSound("open");
         getReady(g);
       } else if ((s.gameConfirm === "launch" && g.installed) || (inGame && isRunning(g))) {
-        playSound(!isRunning(g) && otherGames(g.appid).length ? "dialog" : "launch"); // (with another game running, it asks first)
+        playSound("launch");
         startGame(g);
       } else if (s.gameConfirm === "page") {
         playSound("open");
@@ -666,8 +667,7 @@ export function XMBHome({ inGame, resumed }: { inGame?: number; resumed?: boolea
   // Switching theme ("Please wait...") or installing one: the XMB steps aside and ignores input.
   const installing = installProgress();
   const sync = useAchievementSync(); // (Sync with Server: the same, ○ cancelling it)
-  const waitingGame = useWaitingGame(); // (one chosen while another was running, till that's quit: ○ cancelling it too)
-  const switching = themeSwitching() || !!installing || !!sync || !!waitingGame;
+  const switching = themeSwitching() || !!installing || !!sync;
   const asking = !!confirm?.item.confirmScreen; // (the XMB gives way to the question, as for a screen)
   /** ✕ or ○ closes what's shown over the XMB (a photo, a page, an information box); false if there's none. */
   const closeOverlay = () => {
@@ -836,8 +836,8 @@ export function XMBHome({ inGame, resumed }: { inGame?: number; resumed?: boolea
         if (entry?.confirm) {
           playSound("dialog");
           // (The PS3's full-screen question starts on Yes; the small dialog on No.)
-          const { id, label, confirm, confirmScreen } = entry;
-          setConfirm({ item: { id, label, confirm, confirmScreen, run: () => entry.run(e) }, yes: !!confirmScreen });
+          const { id, label, confirm, confirmScreen, confirmNo } = entry;
+          setConfirm({ item: { id, label, confirm, confirmScreen, run: () => entry.run(e) }, yes: !!confirmScreen && !confirmNo });
         } else if (entry) {
           playSound(entry.sound ?? "open");
           entry.run(e);
@@ -854,11 +854,6 @@ export function XMBHome({ inGame, resumed }: { inGame?: number; resumed?: boolea
       if (sync) {
         playSound("back");
         cancelSync();
-        return consume(e);
-      }
-      if (waitingGame) {
-        playSound("back");
-        cancelWaitingGame();
         return consume(e);
       }
       if (switching || closeOverlay()) return consume(e);
@@ -1006,32 +1001,18 @@ export function XMBHome({ inGame, resumed }: { inGame?: number; resumed?: boolea
       step.skip();
     }
   };
-  // (with another game running, over it or not, this one's started once that's quit: asked first, starting on No)
-  const startAnother = (g: Game, running: { appid: number; name: string }[]) =>
-    setConfirm({
-      item: {
-        id: "switch",
-        label: g.name,
-        confirm: `To start ${g.name}, ${running.map((r) => r.name).join(", ") || "the game you're playing"} will be quit. Any progress you haven't saved will be lost. Continue?`,
-        confirmScreen: true,
-        run: () => {
-          closeInGame();
-          quitGamesThen(
-            running.map((r) => r.appid),
-            g.name,
-            () => startGame(g),
-          );
-        },
-      },
-      yes: false,
-    });
+  const leaving = useRef(false);
   useEffect(
     () =>
       setLaunchAnimator((g) => {
-        const running = otherGames(g.appid);
-        if (running.length) startAnother(g, running);
-        else if (inGame) launchGame(g); // (its game's just gone)
-        else setLaunching(g);
+        if (!inGame) return setLaunching(g);
+        // (over a game, left running: started from the home screen; on the desktop its window comes in front by itself)
+        if (inGamescope() && !leaving.current) {
+          leaving.current = true; // (still here after: it wasn't gone to, and the game's just started)
+          return goHomeThen(() => startGame(g));
+        }
+        closeInGame();
+        launchGame(g);
       }),
     [],
   );
@@ -1218,7 +1199,7 @@ export function XMBHome({ inGame, resumed }: { inGame?: number; resumed?: boolea
               )}
               {panel && !swatch && !plainList && <OptionsPanel entries={panelItems} sel={panel.sel} />}
             </div>
-            {installing ? <InstallScreen p={installing} /> : sync ? <SyncScreen p={sync} /> : waitingGame ? <PleaseWait title={waitingGame} icon="game" cancel /> : switching && <PleaseWait title="Theme" icon="theme" />}
+            {installing ? <InstallScreen p={installing} /> : sync ? <SyncScreen p={sync} /> : switching && <PleaseWait title="Theme" icon="theme" />}
             {updating && <UpdateScreen input={updateInput} close={() => setUpdating(false)} going={setUpdateGoing} />}
             {screen &&
               (screen.install ? (
@@ -2708,6 +2689,7 @@ interface PanelEntry {
   keepOpen?: boolean; // runs without closing the panel
   confirm?: string; // asked first (Forget)
   confirmScreen?: boolean; // asked as the PS3 does turning off: the whole screen
+  confirmNo?: true; // it starts on No
   select?: true; // does what ✕ on the item does
   checked?: boolean; // the current choice of a setting
   image?: string; // a picture beside it (an installed theme's icon)
@@ -2726,6 +2708,16 @@ function gameOptions(g: Game, nativeMenu: (g: Game, e?: any) => void, install: (
   if (needs) out.push({ id: "ready", label: GET_READY[needs], icon: needs === "update" ? "update" : "download", run: () => getReady(g) });
   else if (g.installed) out.push({ id: "play", label: isRunning(g) ? "Resume" : "Play", icon: "game", sound: "launch", run: () => startGame(g) });
   else out.push({ id: "install", label: "Install", icon: "download", run: () => install(g) });
+  if (isRunning(g))
+    out.push({
+      id: "quit",
+      label: "Quit Game",
+      icon: "quit",
+      confirm: `Do you want to quit ${g.name}? Any progress you haven't saved will be lost.`,
+      confirmScreen: true,
+      confirmNo: true,
+      run: () => quitGame(g.appid),
+    });
   // (the trophy list says if there are none)
   out.push({ id: "ach", label: "Trophies", icon: "trophy", run: () => openAchievements(g) });
   out.push({ id: "page", label: "Game Details", icon: "info", run: () => openGamePage(g) });
@@ -2995,9 +2987,9 @@ function OptionsPanel({ entries, sel }: { entries: PanelEntry[]; sel: number }) 
   );
 }
 
-function PleaseWait({ title, icon, cancel }: { title: string; icon: IconName; cancel?: boolean }) {
+function PleaseWait({ title, icon }: { title: string; icon: IconName }) {
   return (
-    <Page title={{ text: title, icon }} hints={cancel ? [["face-rt", "Cancel", 600]] : undefined}>
+    <Page title={{ text: title, icon }}>
       <div
         className="xmb-text"
         style={{ position: "absolute", left: 0, right: 0, top: (WAIT_RULE_TOP + WAIT_RULE_BOTTOM) / 2 - 12, textAlign: "center", fontSize: 18 }}

@@ -20,6 +20,8 @@ import {
   refreshAchievementProgress,
   Trophy,
   trophyList,
+  canGroup,
+  setTrophyGroups,
   trophySections,
   countOf,
   AchievementProgress,
@@ -121,7 +123,7 @@ import {
 } from "../systemSettings";
 import { updateStatus, UpdateState, updatesSupported } from "../updates";
 import { applyTheme, browseTheme, deleteTheme, installedThemes, themePreview } from "../themes";
-import { closeInGame, openControllerSettings, quitGame } from "../ingame";
+import { closeInGame, openControllerSettings, otherGames, quitGame } from "../ingame";
 import { IconName } from "./icons";
 import { LOCKED_TROPHY } from "./locked";
 import { Tier, tierOf } from "./TrophyPage";
@@ -888,10 +890,10 @@ function trophyRows(g: Game, list: Trophy[]): Item[] {
 
 const trophyLabel = (t: Trophy) => (t.hidden && !t.achieved ? "Hidden Achievement" : t.name);
 
-/** △ on a game's trophies: the PS3's options. Group Content only for a game whose trophies came in groups (DLC). */
+/** △ on a game's trophies: the PS3's options. Group Content only for a game whose trophies came in groups (DLC), or, off, one that could have (it isn't asked). */
 function trophyOptions(g: Game): Action[] {
   const on = getSettings().trophyGroups;
-  const grouped = !!trophySections(g, trophyList(g.appid) ?? [], undefined, true);
+  const grouped = on ? !!trophySections(g, trophyList(g.appid) ?? []) : canGroup(g.appid);
   return [
     ...(grouped
       ? [
@@ -901,8 +903,8 @@ function trophyOptions(g: Game): Action[] {
             icon: "folder" as IconName,
             zoom: true,
             more: [
-              { id: "on", label: "On", checked: on, run: () => updateSettings({ trophyGroups: true }) },
-              { id: "off", label: "Off", checked: !on, run: () => updateSettings({ trophyGroups: false }) },
+              { id: "on", label: "On", checked: on, run: () => setTrophyGroups(true, g.appid) },
+              { id: "off", label: "Off", checked: !on, run: () => setTrophyGroups(false, g.appid) },
             ],
             run: () => {},
           },
@@ -1042,7 +1044,7 @@ export function inGameCategories(cats: Category[], appid: number): Category[] {
     label: "Quit Game",
     sub: g?.name,
     icon: "quit",
-    confirm: "Do you want to quit the game? Any progress you haven't saved will be lost.",
+    confirm: `Do you want to quit ${(otherGames(appid).length && g?.name) || "the game"}? Any progress you haven't saved will be lost.`,
     confirmScreen: true,
     confirmNo: true,
     run: () => {
@@ -1059,10 +1061,13 @@ export function inGameCategories(cats: Category[], appid: number): Category[] {
   };
   return cats.map((c) => {
     if (c.id !== "game") return c;
-    const items = c.items.filter((it) => it.id !== inGameId(appid));
+    // (any others running next after it, to go to)
+    const others = otherGames(appid).flatMap((o) => gameByAppid(o.appid) ?? []);
+    const listed = new Set([appid, ...others.map((o) => o.appid)].map(inGameId));
+    const items = c.items.filter((it) => !listed.has(it.id));
     const first = items.findIndex((it) => it.game);
     const at = first < 0 ? items.length : first; // (after the folders)
-    return { ...c, items: [...items.slice(0, at), controller, quit, ...(running ? [running] : []), ...items.slice(at)] };
+    return { ...c, items: [...items.slice(0, at), controller, quit, ...(running ? [running] : []), ...others.map((o) => gameItem(o, "game")), ...items.slice(at)] };
   });
 }
 
@@ -1155,13 +1160,16 @@ export function buildCategories(s: Pick<Settings, "installedOnly" | "gameFavorit
   ];
 }
 
-/** △'s Pause All, or Resume All if they are (nothing while there's none to). */
-const allActions = (): Action[] =>
-  !downloadingApps().length && !allPaused()
-    ? [{ id: "dl-none", label: "There are no downloads", icon: "info", run: () => {} }]
-    : allPaused()
-      ? [{ id: "dl-resume-all", label: "Resume All", icon: "downloads", run: () => pauseAll(false) }]
-      : [{ id: "dl-pause-all", label: "Pause All", icon: "downloads", run: () => pauseAll(true) }];
+/** △'s Pause All, or Resume All if they are, or if they're all scheduled for later (started now, in the order they're listed). */
+function allActions(): Action[] {
+  const all = downloads();
+  if (!all.length) return [{ id: "dl-none", label: "There are no downloads", icon: "info", run: () => {} }];
+  const resumeAll = (run: () => void): Action[] => [{ id: "dl-resume-all", label: "Resume All", icon: "downloads", run }];
+  if (allPaused()) return resumeAll(() => pauseAll(false));
+  // (each goes to the front of the queue: the first last)
+  if (all.every((d) => d.state === "scheduled")) return resumeAll(() => [...all].reverse().forEach((d) => resumeDownload(d.appid)));
+  return [{ id: "dl-pause-all", label: "Pause All", icon: "downloads", run: () => pauseAll(true) }];
+}
 
 /** △'s ways to move a waiting download: started now, or a place up or down (the first is the one going). */
 function queueActions(d: Download): Action[] {
