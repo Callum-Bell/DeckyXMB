@@ -1,7 +1,9 @@
 import { definePlugin, routerHook } from "@decky/api";
 import { ButtonItem, DropdownItem, PanelSection, PanelSectionRow, staticClasses, ToggleField, useParams } from "@decky/ui";
 import { ReactNode } from "react";
+import { dropOrder } from "./checkout";
 import { lastTrophyAppid, TROPHY_ROUTE } from "./library";
+import { HOME_ROUTE, IN_GAME_ROUTE, watchSteamButton } from "./ingame";
 import { musicStop } from "./music";
 import { SafeBoundary } from "./safety";
 import { initSettings, updateSettings, useSettings } from "./settings";
@@ -12,9 +14,9 @@ import { initThemes } from "./themes";
 import { Icon } from "./xmb/icons";
 import { Glyph } from "./xmb/common";
 import { TrophyPage } from "./xmb/TrophyPage";
+import { InGameSwitch } from "./xmb/InGame";
 import { XMBHome } from "./xmb/XMBHome";
 
-const HOME_ROUTE = "/library/home";
 const PATREON = "https://www.patreon.com/c/InsaneCallum";
 
 /** Renders the XMB in place of Steam's home, or Steam's home when turned off / on error. */
@@ -23,7 +25,8 @@ function HomeSwitch({ original }: { original: ReactNode }) {
   if (!loaded || !s.enabled) return <>{original}</>;
   return (
     <SafeBoundary fallback={original}>
-      <div style={{ position: "relative", width: "100%", height: "100vh" }}>
+      {/* (flexShrink: Steam's keyboard, below it, would squash it otherwise; it's drawn over it instead) */}
+      <div style={{ position: "relative", width: "100%", height: "100vh", flexShrink: 0 }}>
         <XMBHome />
       </div>
     </SafeBoundary>
@@ -37,6 +40,14 @@ function QuickAccessPanel() {
       <PanelSection title="Home">
         <PanelSectionRow>
           <ToggleField label="Use XMB as Home" checked={s.enabled} onChange={(v: boolean) => updateSettings({ enabled: v })} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="XMB in games"
+            description="The Steam button opens the XMB over the game, and held for a second a menu to quit it. Off: Steam's own menus in games. The home screen's menu stays."
+            checked={s.inGame}
+            onChange={(v: boolean) => updateSettings({ inGame: v })}
+          />
         </PanelSectionRow>
         <PanelSectionRow>
           <DropdownItem
@@ -69,6 +80,14 @@ function QuickAccessPanel() {
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField label="Game backgrounds" checked={s.backgrounds} onChange={(v: boolean) => updateSettings({ backgrounds: v })} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Seasonal events"
+            description="Dresses the Store for the time of year: snow in December, till the 6th of January."
+            checked={s.seasonal}
+            onChange={(v: boolean) => updateSettings({ seasonal: v })}
+          />
         </PanelSectionRow>
         <PanelSectionRow>
           <ToggleField label="Clock" checked={s.clock} onChange={(v: boolean) => updateSettings({ clock: v })} />
@@ -132,6 +151,12 @@ export default definePlugin(() => {
     if (original?.type !== HomeSwitch) props.children = <HomeSwitch original={original} />;
     return props;
   });
+  const inGamePatch = routerHook.addPatch(IN_GAME_ROUTE, (props: any) => {
+    const original = props.children;
+    if (original?.type !== InGameSwitch) props.children = <InGameSwitch original={original} />;
+    return props;
+  });
+  const unwatchSteamButton = watchSteamButton();
   return {
     name: "DeckyXMB",
     titleView: <div className={staticClasses.Title}>DeckyXMB</div>,
@@ -142,7 +167,10 @@ export default definePlugin(() => {
     ),
     icon: <Icon name="game" size={20} plain />,
     onDismount() {
+      unwatchSteamButton();
+      routerHook.removePatch(IN_GAME_ROUTE, inGamePatch);
       musicStop();
+      dropOrder();
       stopGlyphs();
       unpatchSounds();
       routerHook.removeRoute(TROPHY_ROUTE);

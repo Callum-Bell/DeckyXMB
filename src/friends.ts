@@ -106,6 +106,15 @@ export function loadMe(): Friend | null {
   }
 }
 
+/** Whether a friend has sent you a message you haven't read (Steam's friends UI's own count). */
+export function unreadMessages(): boolean {
+  try {
+    return (globalThis as any).g_FriendsUIApp?.ChatStore?.FriendChatStore?.GetUnreadFriendMessageCount?.() > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** What a mini-profile (Steam's friends UI's card) shows: the Steam level, and the animated background chosen for it. */
 export interface MiniProfile {
   level: number;

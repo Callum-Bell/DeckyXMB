@@ -1,5 +1,7 @@
 // Steam's UI modules aren't exported, so they are found inside its webpack
 // bundle by *content* (minified names change between client updates).
+// Newer Steam clients (late 2026) aren't built with webpack: their code is a few large scripts, whose own variables Decky
+// Loader gives (moduleScopes). There things are found by what they are alone, so a test passed here has to tell them apart.
 // Adapted from Spindeck (BSD-3-Clause).
 import { timeout } from "./async";
 
@@ -13,6 +15,51 @@ function getRequire(): any {
     /* bundle layout changed */
   }
   return req;
+}
+
+/** Everything the newer clients' scripts hold, each once: their own variables, and what they export. */
+function* values(): Generator<any> {
+  const decky = (globalThis as any).DFL;
+  const seen = new Set<any>();
+  for (const map of [decky?.moduleScopes, decky?.modules]) {
+    if (typeof map?.values !== "function") continue;
+    for (const scope of map.values()) {
+      if (!scope || typeof scope !== "object" || scope === globalThis) continue;
+      for (const name of Object.keys(scope)) {
+        let v: any;
+        try {
+          v = scope[name];
+        } catch {
+          continue; // not made yet
+        }
+        if (!v || (typeof v !== "object" && typeof v !== "function") || seen.has(v)) continue;
+        seen.add(v);
+        yield v;
+      }
+    }
+  }
+}
+
+/** The first of those that passes `test` (nothing in an older client, which is searched by its modules' code). */
+export function findValue(test: (v: any) => boolean): any {
+  if (getRequire()) return null;
+  for (const v of values()) {
+    try {
+      if (test(v)) return v;
+    } catch {
+      /* getter threw */
+    }
+  }
+  return null;
+}
+
+/** A function's code ("" for anything else). */
+export function codeOf(f: any): string {
+  try {
+    return typeof f === "function" ? Function.prototype.toString.call(f) : "";
+  } catch {
+    return "";
+  }
 }
 
 /** Exports of every module whose source contains all of `needles`, lazily. */
@@ -38,8 +85,12 @@ export function findModuleExports(...needles: string[]): Record<string, any> | n
   return null;
 }
 
-/** First export (of any module whose source contains `needle`) that passes `test`. */
-export function findExport(needle: string, test: (v: any) => boolean): any {
+/**
+ * First export (of any module whose source contains `needle`) that passes `test`. In a newer client, whose code can't be
+ * narrowed down by `needle`, the first thing that passes `alone`: a stricter test, where `test` could be passed by others.
+ */
+export function findExport(needle: string, test: (v: any) => boolean, alone = test): any {
+  if (!getRequire()) return findValue(alone);
   for (const exports of modulesWith([needle])) {
     for (const v of Object.values(exports)) {
       try {
@@ -52,40 +103,25 @@ export function findExport(needle: string, test: (v: any) => boolean): any {
   return null;
 }
 
-/**
- * First export of a module Steam has already loaded that passes `test`. Far cheaper than findExport (no module's source is
- * read, none is loaded), for something common to much of its code, wanted while the XMB is first drawn.
- */
-export function findLoadedExport(test: (v: any) => boolean): any {
-  const cache = getRequire()?.c;
-  if (!cache) return null;
-  for (const id of Object.keys(cache)) {
-    try {
-      const exports = cache[id]?.exports;
-      if (!exports || typeof exports !== "object") continue;
-      for (const v of Object.values(exports)) if (v && test(v)) return v;
-    } catch {
-      /* getter threw */
-    }
-  }
-  return null;
-}
+const AGAIN_MS = 5000;
 
-/** Something of Steam's, found in its code the first time it's wanted (a search of all of it): a miss is remembered too. */
+/**
+ * Something of Steam's, found in its code the first time it's wanted (a search of all of it). A miss is remembered too in
+ * an older client; in a newer one it may just not be made yet, and a search is quick: looked for again, now and then.
+ */
 export function lookup<T>(find: () => T | null | undefined): () => T | null {
-  let looked = false;
+  let lookedAt = 0;
   let found: T | null = null;
   return () => {
-    if (!looked) {
-      looked = true;
-      found = find() ?? null;
-    }
+    if (found || (lookedAt && (getRequire() || Date.now() - lookedAt < AGAIN_MS))) return found;
+    lookedAt = Date.now();
+    found = find() ?? null;
     return found;
   };
 }
 
 /** One of Steam's services (found by one of its method's names, "Player.GetOwnedGames#1"), looked for once. */
-export const steamService = (needle: string, has: (v: any) => boolean) => lookup<any>(() => Object.values(findModuleExports(needle) ?? {}).find((v) => has(v)));
+export const steamService = (needle: string, has: (v: any) => boolean) => lookup<any>(() => findExport(needle, has));
 
 /**
  * Calls a Steam service's method over Steam's signed-in connection, as Steam's own pages do: the reply's body (snake_case

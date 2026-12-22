@@ -126,6 +126,15 @@
       },
       // No file browser in the preview: window.__xmbPick (a path) stands in for choosing a file.
       openFilePicker: async () => (window.__xmbPick ? { path: window.__xmbPick, realpath: window.__xmbPick } : Promise.reject("User canceled")),
+      // Of the pages read by way of Decky, just the patch notes (window.__xmbNews: others).
+      fetchNoCors: async () =>
+        new Response(
+          JSON.stringify(
+            window.__xmbNews ?? {
+              appnews: { newsitems: [{ title: "SteamOS 3.7.13", date: 1755000000, tags: ["patchnotes", "stablechannel"], contents: "[p]General[/p][list][*][p]Fixed one thing[/p][/*][*][p]Improved another[/p][/*][/list]" }] },
+            },
+          ),
+        ),
       // Settings are kept in memory; other backend methods can be faked with window.__xmbBackend.
       call: async (m, ...args) =>
         m === "get_settings"
@@ -392,6 +401,26 @@
     },
   };
 
+  // (a message waiting, for the status bar's icon)
+  window.g_FriendsUIApp = { ChatStore: { FriendChatStore: { GetUnreadFriendMessageCount: () => 1 } } };
+
+  // ?ingame=<appid>: that game running, for the XMB over it (its page and buttons are Steam's: preview.tsx opens it).
+  const inGame = Number(new URLSearchParams(location.search).get("ingame"));
+  if (inGame) {
+    const app = () => games.find((g) => g.appid === inGame);
+    window.SteamUIStore = {
+      RunningApps: [{ appid: inGame }],
+      WindowStore: {
+        GamepadUIMainWindowInstance: {
+          MainRunningAppID: inGame,
+          get MainRunningApp() {
+            return app();
+          },
+        },
+      },
+    };
+  }
+
   window.appStore = {
     GetAppOverviewByAppID: (id) => games.find((g) => g.appid === id),
     // Album covers: a game's portrait art stands in for the first soundtrack's; the second has none.
@@ -399,6 +428,8 @@
   };
   window.App = { m_CurrentUser: { strPersonaName: "Cal" } };
   window.SteamClient = {
+    Downloads: new Proxy({}, { get: (_, k) => window.__downloads?.[k] ?? (() => {}) }),
+    Installs: new Proxy({}, { get: (_, k) => window.__installs?.[k] ?? (() => {}) }),
     Apps: {
       RunGame: (id) => toast("RunGame(" + id + ")"),
       GetMyAchievementsForApp: async (appid) => {
@@ -818,6 +849,74 @@
     window.webpackChunksteamui = { push: ([, , run]) => run(req) };
   }
 
+  // Steam's downloads: one going (its percent creeping up), one queued after it, one scheduled for later.
+  const transfer = (appid, queue_index, done, total, deferred_time = 0) => ({
+    appid,
+    completed: false,
+    paused: false,
+    queue_index,
+    deferred_time,
+    update_type_info: [
+      { progress: [0, 0, 0].map((_, i) => (i === 2 ? { bytes_in_progress: done, bytes_total: total } : { bytes_in_progress: 0, bytes_total: 0 })) },
+    ],
+  });
+  const overview = {
+    update_appid: 1245620,
+    update_state: "Downloading",
+    overall_percent_complete: 67,
+    paused: false,
+    progress: [0, 0, { bytes_in_progress: 3.6e9, bytes_total: 37.6e9 }],
+  };
+  setInterval(() => (overview.overall_percent_complete = Math.min(100, overview.overall_percent_complete + 1)), 2000);
+  // (△ on one: Pause takes it out of the queue, Resume puts it back, Cancel takes it off the list)
+  const unqueued = new Set(),
+    removed = new Set(),
+    installing = new Set();
+  // (Install on a game: it becomes the one going, from nothing, at 15 MB/s)
+  window.__installs = {
+    OpenInstallWizard: ([a]) => {
+      toast("OpenInstallWizard(" + a + ")");
+      setTimeout(() => {
+        installing.add(a);
+        Object.assign(overview, {
+          update_appid: a,
+          overall_percent_complete: 0,
+          update_network_bytes_per_second: 15 * 2 ** 20,
+          overall_estimated_time_remaining_sec: 400,
+        });
+        overview.progress = [0, 0, { bytes_in_progress: 0, bytes_total: 6.5 * 2 ** 30 }];
+      }, 1500);
+    },
+  };
+  setInterval(() => {
+    if (!installing.has(overview.update_appid)) return;
+    const p = overview.progress[2];
+    p.bytes_in_progress = Math.min(p.bytes_total, p.bytes_in_progress + 15 * 2 ** 20);
+    overview.overall_percent_complete = Math.floor((p.bytes_in_progress * 100) / p.bytes_total);
+    overview.overall_estimated_time_remaining_sec = Math.round((p.bytes_total - p.bytes_in_progress) / (15 * 2 ** 20));
+  }, 1000);
+  window.downloadsStore = {
+    LocalDownloadOverview: overview,
+    CurrentViewingRemoteClientID: "0",
+    get AllTransfers() {
+      return [
+        transfer(1245620, 0, 0, 0),
+        transfer(367520, 1, 2e8, 8e8),
+        transfer(504230, -1, 0, 5e7, 1900000000),
+        ...[...installing].map((a) => transfer(a, 0, 0, 0)),
+      ]
+        .filter((t) => !removed.has(t.appid))
+        .map((t) => (unqueued.has(t.appid) ? { ...t, queue_index: -1, deferred_time: 0 } : t));
+    },
+    GetDownloadItem: (appid) => window.downloadsStore.AllTransfers.find((t) => t.appid === appid),
+  };
+  window.__downloads = {
+    PauseAppUpdate: (a) => (unqueued.add(a), a === overview.update_appid && (overview.update_appid = 0), toast("PauseAppUpdate(" + a + ")")),
+    ResumeAppUpdate: (a) => (unqueued.delete(a), toast("ResumeAppUpdate(" + a + ")")),
+    EnableAllDownloads: (on) => toast("EnableAllDownloads(" + on + ")"),
+    RemoveFromDownloadList: (a) => (removed.add(a), toast("RemoveFromDownloadList(" + a + ")")),
+  };
+
   window.settingsStore = {
     m_ClientSettings: {
       developer_mode_enabled: false,
@@ -839,7 +938,10 @@
     GetLastCheckTime() {
       return this.m_updateState.update_check_results?.[0]?.rtime_checked ?? null;
     },
-    GetRecheckAndInstallUpdateTypes: () => [1, 2],
+    GetAvailableTypes() {
+      return (this.m_updateState.update_check_results ?? []).filter((r) => r.available).map((r) => r.type);
+    },
+    GetRecheckUpdateTypes: () => [1],
     async CheckForUpdates() {
       this.m_updateState = { state: 3 };
       await new Promise((r) => setTimeout(r, 1500));

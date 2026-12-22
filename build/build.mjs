@@ -26,7 +26,7 @@ const common = {
   format: "esm",
   target: "chrome100",
   jsx: "automatic",
-  loader: { ".wav": "dataurl" }, // (the XMB's sound effects, src/sounds)
+  loader: { ".wav": "dataurl", ".png": "dataurl", ".woff2": "dataurl" }, // (the XMB's sound effects, src/sounds; its category icons, src/icons; the Store's font, src/fonts)
   define: { __PLUGIN_NAME__: JSON.stringify(pluginName) },
   plugins: [externals],
   logLevel: "info",

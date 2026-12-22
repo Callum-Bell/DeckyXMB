@@ -3,7 +3,7 @@
 // Internet page uses it. Its state is read live from that store; changes notify as System Settings' do (one rebuild).
 import { sleep } from "./async";
 import { ip4, notifySystemSettings } from "./systemSettings";
-import { findExport, lookup } from "./webpack";
+import { codeOf, findExport, lookup } from "./webpack";
 
 declare const SteamClient: any;
 
@@ -101,7 +101,12 @@ export function scanForNetworks(): () => void {
 // Steam's own Connect dialog (the password, a hidden network's name, your own IP address...): shown over the XMB as it
 // shows it over its page; Steam's page is opened if this Steam doesn't have it.
 const connectDialog = lookup<(props?: any) => void>(() =>
-  findExport("band_filter", (v) => typeof v === "function" && /^function \w+\(e=\{\},t\)/.test(String(v)) && String(v).includes(",window,t)")),
+  findExport(
+    "band_filter",
+    (v) => typeof v === "function" && /^function \w+\(e=\{\},t\)/.test(String(v)) && String(v).includes(",window,t)"),
+    // (a few words long: it shows its dialog, given what it was, in a window)
+    (v) => /^function [\w$]+\(e=\{\},t\)\{[\w$]+\(\(0,[\w$]+\.jsx\)\([\w$]+,\{\.\.\.e\}\),window,t\)\}$/.test(codeOf(v)),
+  ),
 );
 
 /** Opens Steam's dialog to connect to a network (or, without one, to a network by its name); false if it can't. */

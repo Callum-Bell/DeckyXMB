@@ -62,9 +62,11 @@ import {
   wifiEnabled,
 } from "../network";
 import { allScreenshots, Shot } from "../screenshots";
-import { getSettings, Settings, ThemeKey, updateSettings } from "../settings";
+import { MovedTo, getSettings, Settings, ThemeKey, updateSettings } from "../settings";
 import { albumTracks, nowPlaying, playTrack } from "../soundtracks";
 import * as sys from "../system";
+import { cartSummary } from "../cart";
+import { allPaused, cancelDownload, Download, downloadingApps, downloads, moveDownload, pauseAll, pauseDownload, progressSummary, resumeDownload, watchDownloads } from "../downloads";
 import {
   AUDIO_STEPS,
   AudioDirection,
@@ -117,8 +119,9 @@ import {
   systemLanguage,
   systemLanguages,
 } from "../systemSettings";
-import { checkForUpdates, finishUpdate, installUpdates, updateStatus, UpdateState, updatesSupported } from "../updates";
+import { updateStatus, UpdateState, updatesSupported } from "../updates";
 import { applyTheme, browseTheme, deleteTheme, installedThemes, themePreview } from "../themes";
+import { closeInGame, openControllerSettings, quitGame } from "../ingame";
 import { IconName } from "./icons";
 import { LOCKED_TROPHY } from "./locked";
 import { Tier, tierOf } from "./TrophyPage";
@@ -139,7 +142,10 @@ export interface Item {
   run?: () => void;
   confirm?: string; // ask before running (power actions)
   confirmScreen?: boolean; // ask it as the PS3 does turning off: the whole screen, not a dialog over the XMB
+  opens?: "cart" | "store" | "update"; // ✕ shows the shopping cart, the Store, or System Update
+  confirmNo?: true; // it starts on No (what's not saved is lost)
   children?: () => Item[]; // a folder: ✕ opens it as a nested column
+  byLetter?: true; // (a folder in order of name: L1 R1 go through it a letter at a time)
   whileOpen?: () => () => void; // a folder: started as it's opened, the stop it returns called as it's left
   startAt?: () => string | undefined; // a folder: the id of the item it opens on (✕ on it), not the one last selected
   choices?: Choices; // a setting: ✕ opens its options in the side panel
@@ -147,11 +153,12 @@ export interface Item {
   me?: true; // you, atop the friends: ✕ shows your profile
   actions?: () => Action[]; // ✕ opens these in the side panel
   value?: string; // shown in the value column, as a setting's is (Hostname)
-  screen?: { title: string; icon: IconName; lines: () => Promise<[string, string][]>; pending?: () => [string, string][] }; // ✕ shows a PS3 information screen (System Information); pending: its lines till then
+  screen?: { title: string; icon: IconName; lines: () => Promise<[string, string][]>; pending?: () => [string, string][]; download?: number; art?: string[] }; // ✕ shows a PS3 information screen (System Information); pending: its lines till then; download: a download's own (its app id), art: its game's
   trophy?: { tier: Tier; earned: boolean }; // one of a game's trophies, listed in the XMB: its cup beside its name
   options?: { label: string; run?: () => void; actions?: () => Action[] }; // △ does this, or opens these in the side panel
   trophies?: number; // a Trophy Collection entry (this app's): its name always shown, its progress beside it
   groupProgress?: AchievementProgress; // one of a game's trophy groups (a DLC's): shown as an entry, with its own progress
+  download?: true; // one of Download Management's: its logo in a glass pill, its progress under its name
   picture?: string; // a screenshot: ✕ shows it full screen (◀ ▶ through the others beside it)
 }
 
@@ -162,6 +169,8 @@ export interface Action {
   icon: IconName;
   checked?: boolean; // an on/off option: ticked when on
   confirm?: string; // ask before running (Forget)
+  confirmScreen?: boolean; // ask it as the PS3 does turning off: the whole screen (a download's Cancel)
+  select?: true; // does what ✕ on the item does (a download's Status: its information)
   more?: SubOption[]; // its ▸ submenu, opened with ✕ or ▶ (a trophy's Sort By)
   zoom?: boolean; // while it's selected the list behind shows every row at full size, as the PS3 does under Sort By
   run: () => void;
@@ -216,6 +225,7 @@ export interface SubOption {
   run?: () => void;
   checked?: boolean; // the current choice: the submenu opens on it (Sort By)
   confirm?: string; // ask first (Delete)
+  confirmScreen?: boolean; // ask it as the PS3 does: the whole screen, not a dialog over the XMB (a theme's Delete)
   info?: () => { title: string; lines: [string, string][] }; // shows this instead (Information)
 }
 
@@ -260,7 +270,7 @@ function themePicker(): Item {
         if (!t) return undefined; // Original
         return [
           { id: "apply", label: "Apply", run: () => void applyTheme(t.id) },
-          { id: "delete", label: "Delete", confirm: `Delete "${t.name}"?`, run: () => void deleteTheme(t.id) },
+          { id: "delete", label: "Delete", confirm: `Do you want to delete "${t.name}"?`, confirmScreen: true, run: () => void deleteTheme(t.id) },
           { id: "info", label: "Information", info: () => ({ title: t.name, lines: [["Location", t.path ?? "Unknown"]] }) },
         ];
       },
@@ -779,7 +789,7 @@ function screenshotFolders(): Item[] {
 }
 const STEAM_APPID = 7; // screenshots of Steam itself (Big Picture)
 
-/** The PS3 System Update item: checks, installs, and finishes Steam / SteamOS / firmware updates, as Steam's own System settings do. */
+/** The PS3 System Update item: how Steam / SteamOS / firmware updates are getting on (✕: UpdateScreen.tsx). */
 export function systemUpdateItem(): Item {
   const u = updateStatus();
   const base = { id: "s-update", label: "System Update", icon: "update" as IconName };
@@ -795,35 +805,21 @@ export function systemUpdateItem(): Item {
           : ` (checked ${Math.round(m / 1440)} d ago)`;
   };
   const err = u.error ? ` Last attempt failed: ${u.error}.` : "";
+  const opens = "update" as const;
   switch (u.state) {
     case UpdateState.Checking:
-      return { ...base, description: "Checking for updates…" };
+      return { ...base, opens, description: "Checking for updates…" };
     case UpdateState.Available:
-      return {
-        ...base,
-        description: `Update available: ${u.available.join(", ") || "system software"}.${err}`,
-        confirm: "Download and install the update now?",
-        run: installUpdates,
-      };
+      return { ...base, opens, description: `Update available: ${u.available.join(", ") || "system software"}.${err}` };
     case UpdateState.Applying:
-      return { ...base, description: `Downloading and installing${u.percent != null ? ` (${u.percent}%)` : ""}…` };
+      return { ...base, opens, description: `Downloading and installing${u.percent != null ? ` (${u.percent}%)` : ""}…` };
     case UpdateState.ClientRestartPending:
-      return {
-        ...base,
-        description: "The update is ready. Steam needs to restart to finish it.",
-        confirm: "Restart Steam now to finish the update?",
-        run: finishUpdate,
-      };
+      return { ...base, opens, description: "The update is ready. Steam needs to restart to finish it." };
     case UpdateState.SystemRestartPending:
     case UpdateState.RollBack:
-      return {
-        ...base,
-        description: "The update is ready. The system needs to restart to finish it.",
-        confirm: "Restart the system now to finish the update?",
-        run: finishUpdate,
-      };
+      return { ...base, opens, description: "The update is ready. The system needs to restart to finish it." };
     default:
-      return { ...base, description: `Updates the system software on this system. Up to date${ago(u.checked)}.${err}`, run: checkForUpdates };
+      return { ...base, opens, description: `Updates the system software on this system. Up to date${ago(u.checked)}.${err}` };
   }
 }
 
@@ -970,7 +966,7 @@ const achievementFolder = (games: () => Game[]): Item => ({
   icon: "cup",
   startAt: () => {
     const s = getSettings();
-    const last = notVideo(recentGames(s.installedOnly)).find(
+    const last = unmoved(recentGames(s.installedOnly)).find(
       (g) => (s.trophyShowHidden || !trophyGameHidden(g.appid)) && knownAchievementProgress(g.appid) !== null,
     );
     return last && `ach:${last.appid}`;
@@ -1001,23 +997,84 @@ function once<T>(fn: () => T): () => T {
   return () => (v ??= { value: fn() }).value;
 }
 
-/** A Game column folder: its games, less those moved to the Video column. */
+/** A Game column folder: its games, less those moved to other columns. */
 function gamesFolder(id: string, label: string, icon: IconName, load: () => Game[]): Item {
-  return { id, label, icon, sub: "Folder", children: () => notVideo(load()).map((g) => gameItem(g, id)) };
+  return { id, label, icon, sub: "Folder", byLetter: true, children: () => unmoved(load()).map((g) => gameItem(g, id)) };
 }
 
-// The games moved to the Video column (△ on a game: Move to Video), which the Game column leaves out.
-const isVideo = (g: Game) => getSettings().videoGames.includes(g.appid);
-const notVideo = (games: Game[]) => games.filter((g) => !isVideo(g));
+/** What a name's listed under: its letter (an accent makes no difference), or "#" for a number or a sign; those of scripts without an alphabet are all together. */
+function letterOf(name: string): string {
+  const c = [...name.trim().normalize("NFD")][0]?.toUpperCase() ?? "";
+  if (/\p{Script=Latin}|\p{Script=Cyrillic}|\p{Script=Greek}/u.test(c)) return c;
+  return /\p{L}/u.test(c) ? "…" : "#";
+}
+/** From one of a list in order of name, the first of the next letter; back (`by` -1), of its own, or from that of the one before. (The same one: there's none.) */
+export function letterFrom(items: Item[], at: number, by: 1 | -1): number {
+  const letter = (i: number) => letterOf(items[i].label);
+  if (!items[at]) return at;
+  if (by > 0) {
+    for (let i = at + 1; i < items.length; i++) if (letter(i) !== letter(at)) return i;
+    return at;
+  }
+  let i = at > 0 && letter(at - 1) !== letter(at) ? at - 1 : at;
+  while (i > 0 && letter(i - 1) === letter(i)) i--;
+  return i;
+}
+
+// Games moved to another column (△ on a game: Move Category), which the Game column leaves out.
+const unmoved = (games: Game[], moved = getSettings().movedGames) => games.filter((g) => !moved[g.appid]);
+/** The columns a game can be in, as they're along the bar. */
+export const GAME_COLUMNS = ["music", "video", "game", "network"] as const;
+export type GameColumn = (typeof GAME_COLUMNS)[number];
+export const columnOf = (appid: number): GameColumn => getSettings().movedGames[appid] ?? "game";
 
 // Steam's own collections that the Game column lists otherwise: installed games (a folder of its own) and soundtracks (not games: the Soundtracks column).
 const NOT_COLLECTIONS = ["favorite", "local-install", "type-music"];
 
-export function buildCategories(s: Pick<Settings, "installedOnly" | "gameFavorites" | "gameInstalled" | "gameCollections" | "videoGames">): Category[] {
+export const inGameId = (appid: number) => `game:${appid}`;
+
+/** The columns as they are over a running game: it's first of the games, under Controller Settings and Quit Game (as the PS3's). */
+export function inGameCategories(cats: Category[], appid: number): Category[] {
+  const g = gameByAppid(appid);
+  const running = g && gameItem(g, "game");
+  const quit: Item = {
+    id: "quit",
+    label: "Quit Game",
+    sub: g?.name,
+    icon: "quit",
+    confirm: "Do you want to quit the game? Any progress you haven't saved will be lost.",
+    confirmScreen: true,
+    confirmNo: true,
+    run: () => {
+      closeInGame();
+      quitGame(appid);
+    },
+  };
+  const controller: Item = {
+    id: "controller-settings",
+    label: "Controller Settings",
+    sub: "Button layout for this game",
+    icon: "game",
+    run: () => openControllerSettings(appid),
+  };
+  return cats.map((c) => {
+    if (c.id !== "game") return c;
+    const items = c.items.filter((it) => it.id !== inGameId(appid));
+    const first = items.findIndex((it) => it.game);
+    const at = first < 0 ? items.length : first; // (after the folders)
+    return { ...c, items: [...items.slice(0, at), controller, quit, ...(running ? [running] : []), ...items.slice(at)] };
+  });
+}
+
+export function buildCategories(s: Pick<Settings, "installedOnly" | "gameFavorites" | "gameInstalled" | "gameCollections" | "movedGames">): Category[] {
   const cols = collections();
   const fav = s.gameFavorites ? cols.find((c) => c.id === "favorite") : undefined;
   const installed = cols.find((c) => c.id === "local-install");
   const recent = recentGames(false); // (most recently played first)
+  const coming = new Set(downloadingApps());
+  const arriving = (g: Game) => !g.installed && coming.has(g.appid);
+  const movedTo = (id: MovedTo) => recent.filter((g) => s.movedGames[g.appid] === id).map((g) => gameItem(g, id));
+  const listening = movedTo("music");
   return [
     {
       id: "users",
@@ -1040,8 +1097,8 @@ export function buildCategories(s: Pick<Settings, "installedOnly" | "gameFavorit
     },
     settingsCategory(),
     screenshotsCategory(),
-    { id: "music", label: "Soundtracks", icon: "music", items: soundtrackItems() },
-    { id: "video", label: "Video", icon: "video", items: recent.filter((g) => s.videoGames.includes(g.appid)).map((g) => gameItem(g, "video")) },
+    { id: "music", label: "Soundtracks", icon: "music", items: [...listening, ...(listening.length && !soundtracks().length ? [] : soundtrackItems())] },
+    { id: "video", label: "Video", icon: "video", items: movedTo("video") },
     {
       id: "game",
       label: "Game",
@@ -1060,7 +1117,8 @@ export function buildCategories(s: Pick<Settings, "installedOnly" | "gameFavorit
             ]
           : []),
         ...(s.gameCollections ? cols.filter((c) => !NOT_COLLECTIONS.includes(c.id)).map((c) => gamesFolder(`col-${c.id}`, c.name, "folder", c.games)) : []),
-        ...notVideo(recent.filter((g) => !s.installedOnly || g.installed)).map((g) => gameItem(g, "game")),
+        // (games on their way for the first time come first, as the PS3 put them)
+        ...unmoved([...recent.filter(arriving), ...recent.filter((g) => !arriving(g) && (!s.installedOnly || g.installed))], s.movedGames).map((g) => gameItem(g, "game")),
       ],
     },
     {
@@ -1069,13 +1127,90 @@ export function buildCategories(s: Pick<Settings, "installedOnly" | "gameFavorit
       icon: "network",
       items: [
         achievementFolder(once(allGamesByName)),
-        { id: "downloads", label: "Downloads", icon: "download", run: sys.go("/downloads") },
-        { id: "store", label: "Steam Store", icon: "store", run: sys.openStore },
+        {
+          id: "downloads",
+          label: "Download Management",
+          icon: "downloads",
+          get sub() {
+            return progressSummary(); // (as it is now, each time it's drawn)
+          },
+          whileOpen: watchDownloads,
+          children: downloadItems,
+          options: { label: "Options", actions: allActions },
+        },
+        { id: "store", label: "Steam Store", icon: "store", opens: "store" },
+        {
+          id: "cart",
+          label: "Shopping Cart",
+          icon: "cart",
+          opens: "cart",
+          get sub() {
+            return cartSummary();
+          },
+        },
+        ...movedTo("network"),
       ],
     },
     friendsCategory(),
   ];
 }
+
+/** △'s Pause All, or Resume All if they are (nothing while there's none to). */
+const allActions = (): Action[] =>
+  !downloadingApps().length && !allPaused()
+    ? [{ id: "dl-none", label: "There are no downloads", icon: "info", run: () => {} }]
+    : allPaused()
+      ? [{ id: "dl-resume-all", label: "Resume All", icon: "downloads", run: () => pauseAll(false) }]
+      : [{ id: "dl-pause-all", label: "Pause All", icon: "downloads", run: () => pauseAll(true) }];
+
+/** △'s ways to move a waiting download: started now, or a place up or down (the first is the one going). */
+function queueActions(d: Download): Action[] {
+  if (d.state !== "waiting" || d.queue < 1) return [];
+  const last = Math.max(...downloads().map((x) => x.queue));
+  const move = (id: string, label: string, to: number): Action => ({ id, label, icon: "downloads", run: () => moveDownload(d.appid, to) });
+  return [
+    { id: "dl-now", label: "Download Now", icon: "downloads", run: () => resumeDownload(d.appid) },
+    ...(d.queue > 1 ? [move("dl-up", "Move Up", d.queue - 1)] : []),
+    ...(d.queue < last ? [move("dl-down", "Move Down", d.queue + 1)] : []),
+  ];
+}
+
+/** Steam's downloads, each as the PS3 listed them. */
+const downloadItems = (): Item[] =>
+  downloads().map((d) => {
+    const g = gameByAppid(d.appid);
+    return {
+      id: `dl:${d.appid}`,
+      label: g?.name ?? String(d.appid),
+      sub: d.status,
+      icon: "downloads",
+      logo: g?.logo,
+      download: true,
+      // (✕: how it's getting on, as over the Store)
+      screen: { title: g?.name ?? String(d.appid), icon: "downloads", lines: async () => [], download: d.appid, art: g?.icon },
+      // (△: as on the PS3, and its place in the queue)
+      options: {
+        label: "Options",
+        actions: () => [
+          { id: "dl-status", label: "Status", icon: "info", select: true, run: () => {} },
+          // (Resume for one paused or scheduled for later: it starts it now, as the ▶ on Steam's own Downloads page)
+          ...queueActions(d),
+          d.state === "paused" || d.state === "scheduled" || d.state === "failed"
+            ? { id: "dl-resume", label: d.state === "failed" ? "Try Again" : "Resume", icon: "downloads", run: () => resumeDownload(d.appid) }
+            : { id: "dl-pause", label: "Pause", icon: "downloads", run: () => pauseDownload(d.appid) },
+          {
+            id: "dl-cancel",
+            label: "Cancel",
+            icon: "downloads",
+            confirm: `Do you want to cancel the download of "${g?.name ?? d.appid}"?`,
+            confirmScreen: true,
+            run: () => cancelDownload(d.appid),
+          },
+          ...allActions(),
+        ],
+      },
+    };
+  });
 
 /** The Settings column alone (rebuilt as Steam's settings change: networks, Bluetooth devices, volumes...). */
 export const settingsCategory = (): Category => ({

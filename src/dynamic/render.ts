@@ -200,6 +200,7 @@ interface ModelBuffers {
   posData: Float32Array;
   normalData: Float32Array; // world-space normals (lit actors)
   objRot: Float32Array; // object → world rotation (column-major 3×3)
+  flatAxis: number; // a flat card's thin axis (x, y, z), where the actor's scale applies to the model as it is; -1: not one
   rigid: number; // ≥ 0: every vertex follows this one joint (drawn with a matrix); -1: skinned
   model: Float32Array; // rigid: model → world (column-major 4×4)
   samples: number[]; // rigid: vertices sampled to estimate the share in view
@@ -266,6 +267,19 @@ function flatCards(g: SceneData["models"][number]["geometry"], pose: number[][])
     if (Math.abs(dx / px - 1) < FLAT_DENSITY && Math.abs(dy / py - 1) < FLAT_DENSITY) centres.set(j, [(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, b[8]]);
   }
   return centres.size ? { page, pageVertex: box.get(page)![10], centres } : null;
+}
+
+/** The axis a model has no thickness along (0-2), if it's a flat card square to one; -1 if not. */
+function thinAxis(p: number[]): number {
+  const size = [0, 1, 2].map((k) => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = k; i < p.length; i += 3) {
+      lo = Math.min(lo, p[i]);
+      hi = Math.max(hi, p[i]);
+    }
+    return hi - lo;
+  });
+  return size.findIndex((s) => s <= Math.max(...size) * 1e-4);
 }
 
 export class Renderer {
@@ -449,6 +463,7 @@ export class Renderer {
       posData: new Float32Array(n * 3),
       normalData,
       objRot: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),
+      flatAxis: m.skeleton?.pose.length ? -1 : thinAxis(g.positions),
       rigid,
       model: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
       samples: Array.from({ length: Math.ceil(n / step) }, (_, k) => k * step),
@@ -770,7 +785,13 @@ export class Renderer {
       gl.uniform1i(u.uHasSpec, smap ? 1 : 0);
       gl.uniform1i(u.uEdgeLit, a.data.edgeLit ? 1 : 0);
       // Mirrored (a negative scale: WipEout's far side of the tunnel) turns its faces round: the back is then the front.
-      gl.frontFace(a.scale[0] * a.scale[1] * a.scale[2] < 0 ? gl.CW : gl.CCW);
+      const mirrored = a.scale[0] * a.scale[1] * a.scale[2] < 0;
+      gl.frontFace(mirrored ? gl.CW : gl.CCW);
+      // Not a flat card mirrored through its thickness, which it has none of: that's no change to it, so it still faces
+      // the way it did, and culling it as turned round lost it (flipbook themes: a card per frame, each of its scales
+      // negative, all black). Drawn from both sides instead: it has no far side to show through.
+      if (mirrored && b.flatAxis >= 0 && a.scale[b.flatAxis] < 0) gl.disable(gl.CULL_FACE);
+      else gl.enable(gl.CULL_FACE);
       gl.uniformMatrix3fv(u.uObjRot, false, b.objRot);
       gl.uniformMatrix4fv(u.uModel, false, b.rigid >= 0 ? b.model : IDENTITY4);
       gl.uniformMatrix3fv(u.uNormalMat, false, b.rigid >= 0 ? b.objRot : IDENTITY3);

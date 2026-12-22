@@ -1,5 +1,25 @@
 // White XMB-style glyphs on a 64×64 grid. Filled shapes use currentColor.
 import { themeIcon } from "../themes";
+import friendsPng from "../icons/friends.png";
+import gamePng from "../icons/game.png";
+import musicPng from "../icons/music.png";
+import networkPng from "../icons/network.png";
+import photoPng from "../icons/photo.png";
+import settingsPng from "../icons/settings.png";
+import usersPng from "../icons/users.png";
+import videoPng from "../icons/video.png";
+
+/** The PS3's own category icons (src/icons), used in place of the drawn glyphs when no theme replaces them. */
+const CATEGORY_PNG: Partial<Record<IconName, string>> = {
+  users: usersPng,
+  settings: settingsPng,
+  photo: photoPng,
+  music: musicPng,
+  video: videoPng,
+  game: gamePng,
+  network: networkPng,
+  friends: friendsPng,
+};
 
 export type IconName =
   | "users"
@@ -10,6 +30,7 @@ export type IconName =
   | "game"
   | "network"
   | "friends"
+  | "move"
   | "folder"
   | "gamesFolder"
   | "star"
@@ -19,12 +40,15 @@ export type IconName =
   | "bluetooth"
   | "wifi"
   | "power"
+  | "quit"
   | "moon"
   | "restart"
   | "update"
   | "desktop"
   | "store"
+  | "cart"
   | "download"
+  | "downloads"
   | "browser"
   | "chat"
   | "quick"
@@ -171,20 +195,21 @@ const GLYPHS: Record<Exclude<IconName, "setting">, JSX.Element> = {
       <path d="M7 52C7 42 15 36 24 36S41 42 41 52Z" />
     </g>
   ),
+  move: (
+    <g {...S}>
+      <path d="M32 10v44M10 32h44M25 17l7-7 7 7M25 47l7 7 7-7M17 25l-7 7 7 7M47 25l7 7-7 7" />
+    </g>
+  ),
   folder: (
     <g {...S}>
       <path d="M8 18a3 3 0 0 1 3-3h13l5 5h24a3 3 0 0 1 3 3v24a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3z" />
     </g>
   ),
-  // All Games: the folder with a controller in it (as the PS3's game folders).
+  // All Games: the folder with the Game category's controller in it (as the PS3's game folders).
   gamesFolder: (
     <g>
       <path {...S} d="M8 18a3 3 0 0 1 3-3h13l5 5h24a3 3 0 0 1 3 3v24a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3z" />
-      <path
-        fill="currentColor"
-        transform="translate(19 25) scale(0.42)"
-        d="M14 15C22 13 26 16.5 32 16.5S42 13 50 15C56 16 58.5 22 59.5 30S61 46 58 49C55 52 50 51.5 48 47.5S44 39 40 37.2C37 35.8 27 35.8 24 37.2S18 43.5 16 47.5S9 52 6 49C3 46 3.5 38 4.5 30S8 16 14 15Z"
-      />
+      <image href={gamePng} x="15.65" y="19" width="32.7" height="32.7" />
     </g>
   ),
   star: (
@@ -228,6 +253,21 @@ const GLYPHS: Record<Exclude<IconName, "setting">, JSX.Element> = {
       <path d="M32 10v20M20 18a18 18 0 1 0 24 0" />
     </g>
   ),
+  // The PS3's Quit Game: a disc in outline, cut in two by a slanting gap (measured from it).
+  quit: (
+    <path
+      fill="currentColor"
+      fillRule="evenodd"
+      d="M44.95 14.21A22 22 0 0 1 24.21 52.57ZM46 20.68A18 18 0 0 1 30.19 49.91ZM19.05 49.79A22 22 0 0 1 39.79 11.43ZM18 43.32A18 18 0 0 1 33.81 14.09Z"
+    />
+  ),
+  cart: (
+    <g {...S}>
+      <path d="M7 13h8l7 29h27l7-21H17.5" strokeWidth={4} />
+      <circle cx="26" cy="51" r="4" fill="currentColor" stroke="none" />
+      <circle cx="45" cy="51" r="4" fill="currentColor" stroke="none" />
+    </g>
+  ),
   moon: (
     <g {...S}>
       <path d="M44 42A18 18 0 0 1 26 14a18 18 0 1 0 24 24 18 18 0 0 1-6 4z" />
@@ -261,6 +301,14 @@ const GLYPHS: Record<Exclude<IconName, "setting">, JSX.Element> = {
   download: (
     <g {...S}>
       <path d="M32 10v30M20 28l12 12 12-12M12 50h40" />
+    </g>
+  ),
+  // Download Management, as on the PS3: two dots falling into a downward triangle.
+  downloads: (
+    <g {...S}>
+      <circle cx="32" cy="9" r="3.4" fill="currentColor" stroke="none" />
+      <circle cx="32" cy="20" r="3.4" fill="currentColor" stroke="none" />
+      <path d="M18 32h28L32 55z" strokeWidth={5.5} />
     </g>
   ),
   browser: (
@@ -360,13 +408,25 @@ const WRENCH_DISC = (
 );
 
 /**
- * `plain` keeps the XMB's own icon even when a PS3 theme is installed (the clock bar).
+ * `plain` keeps the XMB's own icon even when a PS3 theme is installed (a "Please wait..." screen's).
  * Themed icons follow theme changes through XMBHome, which re-renders on them.
  */
 export function Icon({ name, size, badge, plain }: { name: IconName; size: number; badge?: boolean; plain?: boolean }) {
-  // An installed PS3 theme's own icon (its settings icons already include the wrench disc).
-  const themed = plain ? null : themeIcon(name);
-  if (themed) return <img src={themed} width={size} height={size} style={{ display: "block", objectFit: "contain" }} />;
+  // An installed PS3 theme's own icon (its settings icons already include the wrench disc), or the category's.
+  const themed = plain ? undefined : themeIcon(name);
+  const src = themed ?? (plain ? undefined : CATEGORY_PNG[name]);
+  if (src) {
+    const img = <img src={src} width={size} height={size} style={{ display: "block", objectFit: "contain" }} />;
+    if (themed || !badge) return img;
+    return (
+      <div style={{ position: "relative", width: size, height: size }}>
+        {img}
+        <svg viewBox="0 0 64 64" width={size} height={size} style={{ position: "absolute", inset: 0, overflow: "visible" }}>
+          <g transform="translate(-5 -5) scale(0.4)">{WRENCH_DISC}</g>
+        </svg>
+      </div>
+    );
+  }
   return (
     <svg viewBox="0 0 64 64" width={size} height={size} style={{ display: "block", overflow: "visible" }}>
       {name === "setting" ? WRENCH_DISC : GLYPHS[name as Exclude<IconName, "setting">]}

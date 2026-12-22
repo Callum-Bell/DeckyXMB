@@ -10,6 +10,10 @@ declare module "@decky/api" {
   };
   export function call<A extends any[] = any[], R = any>(method: string, ...args: A): Promise<R>;
   export function definePlugin(fn: () => any): any;
+  /** fetch, by way of Decky: of any page, and not as the user (Steam's cookies aren't sent). */
+  export function fetchNoCors(url: string, init?: RequestInit): Promise<Response>;
+  /** Runs code in one of Steam's tabs, found by its title; what it comes to (text, a number), or what went wrong. */
+  export function executeInTab(tab: string, runAsync: boolean, code: string): Promise<{ success: boolean; result: unknown }>;
   export const toaster: { toast(toast: { title: string; body: string; [prop: string]: any }): void };
   export enum FileSelectionType {
     FILE = 0,

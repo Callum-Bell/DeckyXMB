@@ -3,7 +3,7 @@
 // by content. Adapted from Spindeck (BSD-3-Clause).
 import { Navigation, showContextMenu } from "@decky/ui";
 import { createElement } from "react";
-import { findModuleExports, lookup } from "./webpack";
+import { codeOf, findModuleExports, findValue, lookup } from "./webpack";
 
 const findAppMenu = lookup<{ Menu: any; options: any }>(() => {
   const mod = findModuleExports("ContextMenuAction", "launchSource", "LibraryContextMenu");
@@ -14,6 +14,11 @@ const findAppMenu = lookup<{ Menu: any; options: any }>(() => {
     if (t.includes("navigator:") && t.includes("instance:")) Menu = v;
     if (t.includes("bFitToWindow") && t.includes("LibraryContextMenu")) options = v;
   }
+  // (newer clients: the short component that gives the menu Steam's navigator and window)
+  Menu ??= findValue((v) => {
+    const t = codeOf(v);
+    return t.length < 250 && t.includes("navigator:") && t.includes("instance:") && t.includes("...e");
+  });
   return Menu ? { Menu, options } : null;
 });
 

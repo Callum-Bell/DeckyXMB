@@ -50,8 +50,9 @@ Recorded on a Steam Machine.
   - Below the folders: your recently played games.
   - The selected game's art fades in behind the menu, like PS3 game backgrounds.
   - Starting a game plays the PS3's start-up: the menu zooms away and the game starts behind the XMB's background; once it's ready, the screen goes black but for the wave's sparkles, which spread towards you and fade, and the game is shown. Steam's launching page is never seen.
-  - ✕ on a game starts it; △ opens its options: Play, Trophies, Game Details, Move to Video and More Options (Steam's own menu). What ✕ does can be changed in the Quick Access panel.
-- **Video:** an empty column for the "games" you choose. Move a game here with Move to Video, and back with Move to Game. Such as YouTube/Plex.
+  - ✕ on a game starts it; △ opens its options: Play, Trophies, Game Details, Move Category and More Options (Steam's own menu). What ✕ does can be changed in the Quick Access panel.
+- **Move Category** (△ on a game) picks it up: ◀ ▶ carry it to Soundtracks, Video, Game or Network, ✕ puts it down and ○ puts it back. For the "games" that aren't, such as Spotify, YouTube or Plex.
+- **Video:** an empty column, for those you move there.
 - **Trophies**
   - Steam achievements shown as PS3 trophies. Rarity sets the grade: under 10% of players is gold, under 35% silver, otherwise bronze. Earning everything unlocks platinum.
   - Trophy Collection (under Network) lists every game's trophies in the XMB, or on a full trophy page. It opens on the game you played last.

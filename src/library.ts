@@ -3,6 +3,7 @@
 // Store access patterns from Spindeck (BSD-3-Clause).
 import { call } from "@decky/api";
 import { Navigation } from "@decky/ui";
+import { progressOf } from "./downloads";
 import { formatDate } from "./datetime";
 import { musicStop } from "./music";
 import { stopSoundtrack } from "./soundtracks";
@@ -113,6 +114,17 @@ export const recentGames = (installedOnly: boolean) =>
     [],
   );
 
+/** Every game you've got yourself (not one of a family's), the last got first; `at`: when, as a time (0: not known). */
+export const gamesGot = () =>
+  safe(
+    () =>
+      allApps()
+        .filter((a) => isGame(a) && a.app_type !== APP_TYPE_SHORTCUT && !a.BIsOwnedByAnotherUser?.())
+        .map((a) => ({ appid: Number(a.appid), name: toGame(a).name, at: Number(a.rt_purchased_time) || 0, art: [`${CDN}/${a.appid}/library_600x900.jpg`, `${CDN}/${a.appid}/header.jpg`] }))
+        .sort((a, b) => b.at - a.at || a.name.localeCompare(b.name)),
+    [],
+  );
+
 export const allGamesByName = () => safe(() => toGames(allApps()).sort(byName), []);
 
 /** Every game's app id (without making a Game of each). */
@@ -185,7 +197,7 @@ export function openGamePage(g: Game) {
  * (Routes.Library.App.Achievements.My.Individual, confirmed on device 2026-10),
  * falling back to the path it produced there.
  */
-const routes = lookup<any>(() => findExport("/achievements/my/individual", (v) => typeof v.Library?.App?.Achievements?.My?.Individual === "function"));
+const routes = lookup<any>(() => findExport("/achievements/my/individual", (v) => typeof v === "object" && typeof v.Library?.App?.Achievements?.My?.Individual === "function"));
 function achievementsPath(appid: number): string {
   try {
     const path = routes()?.Library.App.Achievements.My.Individual(appid);
@@ -317,7 +329,7 @@ async function steamAchievements(appid: number): Promise<Trophy[] | null> {
  * fills its m_mapMyAchievements for non-Steam shortcuts, in the same shape as
  * Steam's own entries: { loading, data: { achieved, unachieved, hidden } }.
  */
-const achievementsStore = lookup<any>(() => findExport("m_mapMyAchievements", (v) => !!v.m_mapMyAchievements));
+const achievementsStore = lookup<any>(() => findExport("m_mapMyAchievements", (v) => typeof v === "object" && typeof v.m_mapMyAchievements?.get === "function" && typeof v.m_mapMyAchievements.size === "number"));
 
 /** Achievements from Steam's store (where Emuchievements puts them), waiting briefly while it loads. */
 async function storeTrophies(appid: number): Promise<Trophy[]> {
@@ -742,7 +754,41 @@ export function watchTrophyList(appid: number): () => void {
   };
 }
 
+/**
+ * What a game has to have done before it can be played, as Steam's own button for it says instead of Play: an update to
+ * start, a download that's paused, or one that's going (or waiting its turn). Null: it's ready (or isn't installed).
+ */
+export function gameNeeds(g: Game): "update" | "resume" | "downloading" | null {
+  try {
+    // (Steam's display status, by what its button does for each: confirmed in its code 2026-12)
+    switch (Number(g.overview?.local_per_client_data?.display_status)) {
+      case 19:
+      case 20:
+        return "update";
+      case 18:
+      case 22:
+      case 23:
+      case 24:
+      case 38:
+      case 39:
+        return "resume";
+      case 6:
+      case 7:
+        return "downloading";
+    }
+  } catch {
+    /* not known */
+  }
+  return null;
+}
+
 export function describeGame(g: Game): string {
+  const d = progressOf(g.appid);
+  if (d?.state === "failed") return d.status;
+  const needs = gameNeeds(g);
+  if (needs === "update") return "Update required";
+  if (needs === "resume") return g.installed ? "Update paused" : "Download paused";
+  if (needs === "downloading") return `${g.installed ? "Updating" : "Downloading"}  ·  ${Math.round(Number(g.overview?.local_per_client_data?.status_percentage) || 0)}%`;
   if (!g.installed) return "Not installed";
   const parts: string[] = [];
   if (g.lastPlayed) {

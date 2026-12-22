@@ -120,6 +120,104 @@ export function FallbackImg({ srcs, style, fallback, onLoad }: { srcs: string[];
   );
 }
 
+// Logos can be huge (a custom one 3741×1040: 15 MB decoded) yet are never drawn bigger than the selected game's box, and
+// drawing them scaled down as rows slid froze a held scroll on the device, as did a drop-shadow filter on every row (an
+// offscreen pass each, every frame). So each is made once at the size it's drawn, its shadow drawn in, off the main
+// thread: the newest asked for first (the rows just reached), a couple at a time.
+const LOGO_W = 640; // (the selected game's box, 214×100, on a 4K screen: 3 pixels to each)
+const LOGO_H = 300;
+const LOGO_PAD = 12; // (room for its shadow: 0 2px 4px at the selected size)
+const logos = new Map<string, string | null>(); // candidates (joined) → the made logo (null: none loads)
+const LOGOS_KEPT = 150; // (the last ones wanted: more than are near the selection at once, by far; the rest are made again)
+const making = new Map<string, Promise<string | null>>();
+const queue: (() => Promise<void>)[] = [];
+let working = 0;
+function work() {
+  while (working < 2 && queue.length) {
+    working++;
+    queue.pop()!().finally(() => (working--, work()));
+  }
+}
+
+async function shrinkLogo(src: string): Promise<string> {
+  // (a server that won't let it be read, as Steam's CDN for a missing picture: shown as it is, if it loads at all)
+  const r = await fetch(src).catch(() => null);
+  if (!r) return new Promise((ok, fail) => Object.assign(new Image(), { onload: () => ok(src), onerror: fail, src }));
+  if (!r.ok) throw new Error(String(r.status));
+  const bmp = await createImageBitmap(await r.blob());
+  const k = Math.min((LOGO_W - 2 * LOGO_PAD) / bmp.width, (LOGO_H - 2 * LOGO_PAD) / bmp.height);
+  const [w, h] = [Math.round(bmp.width * k), Math.round(bmp.height * k)];
+  const c = new OffscreenCanvas(w + 2 * LOGO_PAD, h + 2 * LOGO_PAD);
+  const g = c.getContext("2d")!;
+  g.imageSmoothingQuality = "high";
+  g.shadowColor = "rgba(0,0,0,.4)";
+  g.shadowOffsetY = 6;
+  g.shadowBlur = 12;
+  g.drawImage(bmp, LOGO_PAD, LOGO_PAD, w, h);
+  bmp.close();
+  return URL.createObjectURL(await c.convertToBlob());
+}
+
+/** Keeps a made logo as the last wanted, letting go of the one wanted longest ago (a picture still showing it keeps it). */
+function keepLogo(key: string, url: string | null) {
+  logos.delete(key);
+  logos.set(key, url);
+  if (logos.size <= LOGOS_KEPT) return;
+  const [oldest, old] = logos.entries().next().value as [string, string | null];
+  logos.delete(oldest);
+  if (old?.startsWith("blob:")) URL.revokeObjectURL(old);
+}
+
+/** A game's logo made small, from the first of its candidates that loads (null: none does). */
+export function makeLogo(srcs: string[]): Promise<string | null> {
+  const key = srcs.join("|");
+  if (logos.has(key)) {
+    const url = logos.get(key)!;
+    keepLogo(key, url);
+    return Promise.resolve(url);
+  }
+  let made = making.get(key);
+  if (!made) {
+    made = new Promise((done) =>
+      queue.push(async () => {
+        let url: string | null = null;
+        let i = pickedFor(srcs) ?? 0;
+        for (; i < srcs.length && !url; i++) url = await shrinkLogo(srcs[i]).catch(() => null);
+        pick(srcs, url ? i - 1 : srcs.length);
+        if (url) {
+          const img = new Image(); // (kept decoded, as preloadImage's)
+          img.src = url;
+          await img.decode().catch(() => {});
+          held.push(img);
+          if (held.length > HELD) held.shift();
+        }
+        keepLogo(key, url);
+        making.delete(key);
+        done(url);
+      }),
+    );
+    making.set(key, made);
+    work();
+  }
+  return made;
+}
+
+/** A game's logo (see makeLogo), its shadow drawn in. */
+export function LogoImg({ srcs, style, fallback }: { srcs: string[]; style?: CSSProperties; fallback?: any }) {
+  const key = srcs.join("|");
+  const [url, setUrl] = useState(() => logos.get(key));
+  useEffect(() => {
+    let live = true;
+    setUrl(logos.get(key));
+    if (!logos.has(key)) makeLogo(srcs).then((u) => live && setUrl(u));
+    return () => {
+      live = false;
+    };
+  }, [key]);
+  if (url === null) return fallback ?? null;
+  return url ? <img src={url} style={{ objectFit: "contain", ...style }} draggable={false} /> : null;
+}
+
 export function useStageScale(ref: { current: HTMLDivElement | null }) {
   const [box, setBox] = useState({ w: STAGE_W, h: STAGE_H });
   useEffect(() => {
@@ -203,6 +301,7 @@ export const BASE_CSS = `
 .xmb-pulse { animation: xmbPulse 1.6s ease-in-out infinite; }
 @keyframes xmbFade { from { opacity: 0; } }
 .xmb-enter { animation: xmbFade 220ms ease-out; }
+.xmb-wait { animation: xmbFade 250ms ease-out 150ms both; }
 `;
 
 const MARQUEE_PX_PER_S = 60; // how fast it scrolls

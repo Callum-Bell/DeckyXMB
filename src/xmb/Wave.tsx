@@ -8,6 +8,7 @@ import { LAUNCH_BLACK_MS, LAUNCH_SPARKS_MS } from "../launch";
 /**
  * The background of every XMB screen: the wave in the user's theme colour, or an installed theme's.
  * `dim` darkens it (the trophy page); `theme` and `brightness` override the saved ones (live preview while picking);
+ * `covered`: something's in front of all of it, so it stops where it is till it's seen again.
  * `blur` softens it, as behind the PS3's Trophy Collection (an animated theme drawn at a low resolution meanwhile: the
  * blur hides it, and there's far less to draw). `dark` (when, by Date.now(): the page's own clocks differ from the plugin's) is a game starting (launch.ts): it
  * goes black but for the wave's sparkles, which fade out after (with a theme on too: its background goes, and the wave's
@@ -17,6 +18,7 @@ export function ThemedWave({
   now,
   dim = 1,
   hidden = false,
+  covered = false,
   blur = false,
   theme,
   brightness,
@@ -25,6 +27,7 @@ export function ThemedWave({
   now: Date;
   dim?: number;
   hidden?: boolean;
+  covered?: boolean;
   blur?: boolean;
   theme?: ThemeKey;
   brightness?: string;
@@ -61,7 +64,7 @@ export function ThemedWave({
             still={t.background}
             light={dim}
             maxHeight={blur ? BLUR_HEIGHT : s.themeResolution === "1080p" ? 1080 : undefined}
-            animate={s.wave && !still}
+            animate={s.wave && !still && !covered}
             idle={still}
             onDrawn={shown ? undefined : () => sceneDrawn(t.id)}
           />
@@ -78,7 +81,7 @@ export function ThemedWave({
     return (
       <div key="wave" style={style}>
         {/* Hidden (e.g. under game art): stop animating once it has faded out. */}
-        <Wave color={themeColor(theme ?? s.theme, now)} light={dim} animate={s.wave && !still} dark={dark} />
+        <Wave color={themeColor(theme ?? s.theme, now)} light={dim} animate={s.wave && !still && !covered} dark={dark} />
       </div>
     );
   };

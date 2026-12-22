@@ -5,7 +5,7 @@ import { ConfirmModal, showModal, TextField } from "@decky/ui";
 import { createElement, useState } from "react";
 import { connectionInUse } from "./network";
 import { signal } from "./signal";
-import { findExport, lookup } from "./webpack";
+import { codeOf, findExport, lookup } from "./webpack";
 
 declare const SteamClient: any;
 
@@ -59,7 +59,7 @@ export const systemLanguages = () => languages;
 export const systemLanguage = () => language;
 export const languageNeedsRestart = () => !!languageAtStart && language !== languageAtStart;
 // Steam's on-screen keyboard settings
-const keyboardStore = lookup(() => findExport("AddValidKeyboardLayoutByLanguage", (v) => typeof v?.AddValidKeyboardLayoutByLanguage === "function"));
+const keyboardStore = lookup(() => findExport("AddValidKeyboardLayoutByLanguage", (v) => typeof v === "object" && typeof v.AddValidKeyboardLayoutByLanguage === "function"));
 export function setSystemLanguage(value: string) {
   SteamClient.Settings.SetCurrentLanguage(value);
   // As Steam's own settings do: the on-screen keyboard gets the new language's layout too.
@@ -103,7 +103,12 @@ export function changeHostname() {
 // Developer mode and UI sounds are among Steam's client settings: read from its settings store, set through its own
 // setter (found by what it does, as minified names change between Steam updates).
 const clientSetter = lookup<(key: string, value: unknown) => unknown>(() =>
-  findExport("Settings.SetSetting", (v) => typeof v === "function" && v.length === 2 && String(v).includes("SetSetting(")),
+  findExport(
+    "Settings.SetSetting",
+    (v) => typeof v === "function" && v.length === 2 && String(v).includes("SetSetting("),
+    // (it makes a message of the one setting, {[key]: value}, and sends that)
+    (v) => typeof v === "function" && v.length === 2 && /^function [\w$]+\(([\w$]+),([\w$]+)\).*\[\1\]=\2\b.*SteamClient\.Settings\.SetSetting\(/s.test(codeOf(v)),
+  ),
 );
 export const clientSetting = (key: string) => (globalThis as any).settingsStore?.m_ClientSettings?.[key];
 export function setClient(key: string, value: unknown) {
@@ -216,10 +221,14 @@ export function setAudioVolume(dir: AudioDirection, step: string) {
 
 // Steam's stores are made the first time something asks for one (each class's Get()), which may not have happened
 // yet: the class is found by what it holds and asked itself.
-const storeClass = (needle: string, method: string) =>
-  lookup(() => findExport(needle, (v) => typeof v?.Get === "function" && typeof v.Get()?.[method] === "function"));
-const displayStoreClass = storeClass("set_display_nightmode_schedule_enabled", "SetNightModeEnabled");
-const displayManagerClass = storeClass("CSystemDisplayManagerStore", "GetState");
+// (`global`: the name each gives its store on the window; its code is looked at first, as asking a class makes its store.)
+const storeClass = (needle: string, method: string, global: string) =>
+  lookup(() => {
+    const has = (v: any) => typeof v?.Get === "function" && typeof v.Get()?.[method] === "function";
+    return findExport(needle, has, (v) => codeOf(v).includes(`window.${global}=`) && has(v));
+  });
+const displayStoreClass = storeClass("set_display_nightmode_schedule_enabled", "SetNightModeEnabled", "SystemStoragStore");
+const displayManagerClass = storeClass("CSystemDisplayManagerStore", "GetState", "SystemDisplayManagerStore");
 // (Steam's own names for them, typo and all, once made)
 const displayStore = (): any => (globalThis as any).SystemStoragStore ?? displayStoreClass()?.Get();
 const displayManager = (): any => (globalThis as any).SystemDisplayManagerStore ?? displayManagerClass()?.Get();

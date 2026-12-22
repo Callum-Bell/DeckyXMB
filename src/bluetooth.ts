@@ -2,7 +2,7 @@
 // forget...), through Steam's own Bluetooth service, as its Bluetooth page uses it. Its state is read again on showing
 // the home screen and whenever Steam says it has changed; changes notify as System Settings' do (one rebuild for both).
 import { clientSetting, notifySystemSettings, setClient } from "./systemSettings";
-import { findExport, lookup } from "./webpack";
+import { codeOf, findExport, lookup } from "./webpack";
 
 export interface BluetoothDevice {
   id: number;
@@ -15,7 +15,13 @@ export interface BluetoothDevice {
 }
 
 // Steam's Bluetooth service: each call takes a plain request and answers with a message (BSuccess(), Body()).
-const service = lookup<any>(() => findExport("BluetoothManager.GetState#1", (v) => typeof v?.GetState === "function" && typeof v.Connect === "function"));
+const service = lookup<any>(() => 
+  findExport(
+    "BluetoothManager.GetState#1",
+    (v) => typeof v?.GetState === "function" && typeof v.Connect === "function",
+    (v) => codeOf(v?.GetState).includes("BluetoothManager.GetState#1"),
+  ),
+);
 
 let available = false; // (there's a Bluetooth adapter Steam can use)
 let devices: BluetoothDevice[] = [];
@@ -86,7 +92,7 @@ export async function refreshBluetooth() {
 
 // Steam's Bluetooth store: searching is shared through it (each asker gets a stop), so Steam's own page searching at
 // the same time isn't stopped by ours ending.
-const store = lookup<any>(() => findExport("RequestDiscovery", (v) => typeof v?.RequestDiscovery === "function"));
+const store = lookup<any>(() => findExport("RequestDiscovery", (v) => typeof v === "object" && typeof v.RequestDiscovery === "function"));
 
 /** Searches for devices to pair while Register New Device is open; returns a stop. */
 export function searchForDevices(): () => void {

@@ -333,6 +333,7 @@ const ICONS: Partial<Record<IconName, string[]>> = {
   clock: ["icon_datetime_setting"],
   setting: ["icon_setting_item"],
   download: ["icon_download"],
+  downloads: ["icon_download"],
   browser: ["icon_browser"],
   chat: ["icon_chat"],
   info: ["icon_onlinemanual"],

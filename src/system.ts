@@ -1,7 +1,7 @@
 // Steam navigation / system actions used by the non-game XMB items. Every one
 // is best-effort: Steam internals move, so each has a fallback.
 import { Navigation } from "@decky/ui";
-import { findExport, findLoadedExport, lookup } from "./webpack";
+import { findExport, lookup } from "./webpack";
 
 declare const SteamClient: any;
 
@@ -44,7 +44,7 @@ const steamOS = lookup<any>(() =>
   findExport("SteamOSManager.SwitchToDesktop#1", (v) => typeof v?.SwitchToDesktop === "function" && !!v.SwitchToDesktopHandler),
 );
 const lockScreen = lookup<any>(() =>
-  findExport("LockScreenSettings", (v) => typeof v?.GetSettings === "function" && "bLockDesktopMode" in (v.GetSettings() ?? {})),
+  findExport("LockScreenSettings", (v) => typeof v?.GetSettings === "function" && typeof v.m_Settings === "object" && "bLockDesktopMode" in (v.GetSettings() ?? {})),
 );
 export function switchToDesktop() {
   try {
@@ -58,12 +58,16 @@ export function switchToDesktop() {
 }
 
 // Steam's power menu offers Switch to Desktop only under gamescope (SteamOS's session); elsewhere (Big Picture on a
-// desktop) it's Exit Big Picture Mode. Not known (Steam's config not found): Switch to Desktop, as before.
-// (Its config is in modules already loaded: searching every module's code for IN_GAMESCOPE loaded each that mentions it, a
-// great many, holding the XMB's first showing up for seconds. Not loaded yet: looked for again next time, not kept as missing.)
-let config: any;
-const steamConfig = () => (config ??= findLoadedExport((v) => typeof v?.IN_GAMESCOPE === "boolean" && "IN_CLIENT" in v));
-export const inGamescope = () => steamConfig()?.IN_GAMESCOPE ?? true;
+// desktop) it's Exit Big Picture Mode. Big Picture's window knows which: outside gamescope each game has an overlay window
+// of its own. Not known (no window yet): Switch to Desktop, as before.
+export function inGamescope(): boolean {
+  try {
+    const separate = (globalThis as any).SteamUIStore.WindowStore.GamepadUIMainWindowInstance.BUseSeparateOverlayWindows();
+    return typeof separate === "boolean" ? !separate : true;
+  } catch {
+    return true;
+  }
+}
 export const canSwitchToDesktop = inGamescope;
 export const exitBigPicture = () => invoke(SteamClient?.UI, "ExitBigPictureMode") || openPowerMenu();
 

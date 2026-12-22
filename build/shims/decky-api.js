@@ -8,3 +8,5 @@ export const call = (method, ...args) => api.call(method, ...args);
 export const openFilePicker = (...args) => api.openFilePicker(...args);
 export const FileSelectionType = { FILE: 0, FOLDER: 1 };
 export const definePlugin = (fn) => (...args) => fn(...args);
+export const executeInTab = (...args) => api.executeInTab(...args);
+export const fetchNoCors = (...args) => api.fetchNoCors(...args);
